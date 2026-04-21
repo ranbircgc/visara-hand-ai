@@ -10,9 +10,30 @@ export interface FingerState {
   y: number;
   isDrawing: boolean;
   gesture: Gesture;
+  landmarks: Landmark[]; // 21 hand landmarks (mirrored x)
 }
 
 export type Gesture = "pinch" | "open_palm" | "peace" | "fist" | "point" | "none";
+
+export interface Landmark {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** MediaPipe hand landmark connection pairs for skeleton drawing. */
+export const HAND_CONNECTIONS: ReadonlyArray<readonly [number, number]> = [
+  // Thumb
+  [0, 1], [1, 2], [2, 3], [3, 4],
+  // Index
+  [0, 5], [5, 6], [6, 7], [7, 8],
+  // Middle
+  [5, 9], [9, 10], [10, 11], [11, 12],
+  // Ring
+  [9, 13], [13, 14], [14, 15], [15, 16],
+  // Pinky
+  [13, 17], [17, 18], [18, 19], [19, 20], [0, 17],
+];
 
 /**
  * Classify the hand gesture from 21 MediaPipe landmarks.
@@ -126,6 +147,7 @@ export function useGesture(video: HTMLVideoElement | null, enabled: boolean) {
             y: tip.y,
             isDrawing: gesture === "pinch",
             gesture,
+            landmarks: hand.map((p) => ({ x: 1 - p.x, y: p.y, z: p.z })),
           });
         } else {
           setFinger(null);
