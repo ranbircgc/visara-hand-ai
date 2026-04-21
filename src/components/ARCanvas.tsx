@@ -1,10 +1,28 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, Eraser, Hand, Loader2, Palette, VideoOff } from "lucide-react";
-import { useGesture } from "@/hooks/useGesture";
+import {
+  Camera,
+  Circle,
+  Hand,
+  Loader2,
+  Minus,
+  Palette,
+  Pencil,
+  Square,
+  VideoOff,
+} from "lucide-react";
+import { useGesture, HAND_CONNECTIONS, type Landmark } from "@/hooks/useGesture";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 
 const COLORS = ["#a855f7", "#22d3ee", "#f43f5e", "#facc15", "#10b981", "#ffffff"];
+
+type Tool = "free" | "rect" | "circle" | "line";
+const TOOLS: { id: Tool; label: string; icon: any }[] = [
+  { id: "free", label: "Free", icon: Pencil },
+  { id: "rect", label: "Rect", icon: Square },
+  { id: "circle", label: "Circle", icon: Circle },
+  { id: "line", label: "Line", icon: Minus },
+];
 
 export function ARCanvas() {
   const videoRef = useRef<HTMLVideoElement>(null);
