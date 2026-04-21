@@ -322,7 +322,6 @@ export function ARCanvas() {
               <li>👌 <b>Pinch</b> → Draw / commit shape</li>
               <li>☝️ <b>Point</b> (index only) → Pixel eraser</li>
               <li>✌️ <b>Peace</b> → Cycle color</li>
-              <li>🖐️ <b>Open palm</b> → Clear canvas</li>
               <li>✊ <b>Fist</b> → Stop drawing</li>
             </ul>
           </div>
