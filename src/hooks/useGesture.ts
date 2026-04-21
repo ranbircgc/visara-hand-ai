@@ -15,6 +15,48 @@ export interface FingerState {
 export type Gesture = "pinch" | "open_palm" | "peace" | "fist" | "point" | "none";
 
 /**
+ * Classify the hand gesture from 21 MediaPipe landmarks.
+ * Finger "extended" check: tip is farther from wrist than the PIP joint.
+ */
+function classifyGesture(lm: { x: number; y: number; z: number }[]): Gesture {
+  const wrist = lm[0];
+  const dist = (a: typeof wrist, b: typeof wrist) =>
+    Math.hypot(a.x - b.x, a.y - b.y);
+
+  // Finger landmark indices: [tip, pip]
+  const fingers = {
+    index: [8, 6],
+    middle: [12, 10],
+    ring: [16, 14],
+    pinky: [20, 18],
+  } as const;
+
+  const extended: Record<keyof typeof fingers, boolean> = {
+    index: false,
+    middle: false,
+    ring: false,
+    pinky: false,
+  };
+  (Object.keys(fingers) as (keyof typeof fingers)[]).forEach((k) => {
+    const [tip, pip] = fingers[k];
+    extended[k] = dist(lm[tip], wrist) > dist(lm[pip], wrist) * 1.05;
+  });
+
+  // Pinch: index tip close to thumb tip (highest priority for drawing)
+  const pinchDist = dist(lm[8], lm[4]);
+  if (pinchDist < 0.06) return "pinch";
+
+  const count = Object.values(extended).filter(Boolean).length;
+
+  if (count === 0) return "fist";
+  if (count >= 4) return "open_palm";
+  if (extended.index && extended.middle && !extended.ring && !extended.pinky)
+    return "peace";
+  if (extended.index && !extended.middle) return "point";
+  return "none";
+}
+
+/**
  * Hand-tracking hook using MediaPipe Tasks Vision.
  * - Loads model lazily.
  * - Detects index-tip (landmark 8); compares pinch distance to thumb (4)
