@@ -140,5 +140,22 @@
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);
+    background-image:
+      radial-gradient(ellipse 80% 50% at 50% -20%, color-mix(in oklab, var(--primary) 20%, transparent), transparent),
+      radial-gradient(ellipse 60% 50% at 100% 100%, color-mix(in oklab, var(--primary) 14%, transparent), transparent);
+    background-attachment: fixed;
   }
+}
+
+@utility glass {
+  background: color-mix(in oklab, var(--card) 70%, transparent);
+  backdrop-filter: blur(14px);
+  border: 1px solid color-mix(in oklab, var(--foreground) 8%, transparent);
+}
+
+@utility text-gradient {
+  background: linear-gradient(135deg, var(--primary), oklch(0.78 0.18 200));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
