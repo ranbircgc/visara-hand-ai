@@ -249,10 +249,7 @@ export function ARCanvas() {
     lastGestureRef.current = finger.gesture;
     if (now - lastActionTime.current < 700) return;
 
-    if (finger.gesture === "open_palm") {
-      clearCanvas();
-      lastActionTime.current = now;
-    } else if (finger.gesture === "peace") {
+    if (finger.gesture === "peace") {
       setColor((c) => {
         const i = COLORS.indexOf(c);
         return COLORS[(i + 1) % COLORS.length];
@@ -325,7 +322,6 @@ export function ARCanvas() {
               <li>👌 <b>Pinch</b> → Draw / commit shape</li>
               <li>☝️ <b>Point</b> (index only) → Pixel eraser</li>
               <li>✌️ <b>Peace</b> → Cycle color</li>
-              <li>🖐️ <b>Open palm</b> → Clear canvas</li>
               <li>✊ <b>Fist</b> → Stop drawing</li>
             </ul>
           </div>
