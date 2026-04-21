@@ -147,6 +147,7 @@ export function useGesture(video: HTMLVideoElement | null, enabled: boolean) {
             y: tip.y,
             isDrawing: gesture === "pinch",
             gesture,
+            landmarks: hand.map((p) => ({ x: 1 - p.x, y: p.y, z: p.z })),
           });
         } else {
           setFinger(null);
