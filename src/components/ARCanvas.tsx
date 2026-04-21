@@ -249,10 +249,7 @@ export function ARCanvas() {
     lastGestureRef.current = finger.gesture;
     if (now - lastActionTime.current < 700) return;
 
-    if (finger.gesture === "open_palm") {
-      clearCanvas();
-      lastActionTime.current = now;
-    } else if (finger.gesture === "peace") {
+    if (finger.gesture === "peace") {
       setColor((c) => {
         const i = COLORS.indexOf(c);
         return COLORS[(i + 1) % COLORS.length];
