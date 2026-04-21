@@ -9,7 +9,10 @@ export interface FingerState {
   x: number; // normalized 0..1 (mirrored)
   y: number;
   isDrawing: boolean;
+  gesture: Gesture;
 }
+
+export type Gesture = "pinch" | "open_palm" | "peace" | "fist" | "point" | "none";
 
 /**
  * Hand-tracking hook using MediaPipe Tasks Vision.
