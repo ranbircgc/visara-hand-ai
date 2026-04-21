@@ -24,6 +24,10 @@ export function useSpeechRecognition(onFinal: (text: string) => void) {
   const [interim, setInterim] = useState("");
   const [supported, setSupported] = useState(false);
   const recRef = useRef<SR | null>(null);
+  const onFinalRef = useRef(onFinal);
+  useEffect(() => {
+    onFinalRef.current = onFinal;
+  }, [onFinal]);
 
   useEffect(() => {
     const Ctor = getSRCtor();
@@ -42,7 +46,7 @@ export function useSpeechRecognition(onFinal: (text: string) => void) {
         else interimText += r[0].transcript;
       }
       setInterim(interimText);
-      if (finalText) onFinal(finalText.trim());
+      if (finalText) onFinalRef.current(finalText.trim());
     };
     rec.onerror = () => setListening(false);
     rec.onend = () => {
@@ -51,7 +55,7 @@ export function useSpeechRecognition(onFinal: (text: string) => void) {
     };
     recRef.current = rec;
     return () => rec.abort();
-  }, [onFinal]);
+  }, []);
 
   const start = useCallback(() => {
     try {
@@ -70,7 +74,10 @@ export function useSpeechRecognition(onFinal: (text: string) => void) {
 export function useSpeechSynthesis() {
   const [speaking, setSpeaking] = useState(false);
   const [enabled, setEnabled] = useState(false);
-  const supported = typeof window !== "undefined" && "speechSynthesis" in window;
+  const [supported, setSupported] = useState(false);
+  useEffect(() => {
+    setSupported(typeof window !== "undefined" && "speechSynthesis" in window);
+  }, []);
 
   const speak = useCallback(
     (text: string) => {
