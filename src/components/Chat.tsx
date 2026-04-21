@@ -131,7 +131,6 @@ export function Chat() {
           )}
         </div>
       </div>
-      </div>
 
       <div ref={scrollRef} className="flex-1 overflow-y-auto py-2">
         {messages.map((m) => (
@@ -150,6 +149,15 @@ export function Chat() {
       </div>
 
       <div className="border-t border-border/60 p-3">
+        {stt.listening && (
+          <div className="mb-2 flex items-center gap-2 text-xs text-primary">
+            <span className="relative flex h-2 w-2">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
+            </span>
+            Listening… {stt.interim && <span className="text-muted-foreground italic">"{stt.interim}"</span>}
+          </div>
+        )}
         <div className="flex items-end gap-2">
           <Textarea
             value={input}
@@ -164,6 +172,17 @@ export function Chat() {
             rows={1}
             className="min-h-[44px] max-h-40 resize-none"
           />
+          {stt.supported && (
+            <Button
+              onClick={() => (stt.listening ? stt.stop() : stt.start())}
+              variant={stt.listening ? "destructive" : "secondary"}
+              size="icon"
+              className="h-11 w-11"
+              title={stt.listening ? "Stop listening" : "Voice input"}
+            >
+              {stt.listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+            </Button>
+          )}
           {loading ? (
             <Button onClick={stop} variant="secondary" size="icon" className="h-11 w-11">
               <Square className="h-4 w-4" />
