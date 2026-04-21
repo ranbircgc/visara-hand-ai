@@ -9,6 +9,51 @@ export interface FingerState {
   x: number; // normalized 0..1 (mirrored)
   y: number;
   isDrawing: boolean;
+  gesture: Gesture;
+}
+
+export type Gesture = "pinch" | "open_palm" | "peace" | "fist" | "point" | "none";
+
+/**
+ * Classify the hand gesture from 21 MediaPipe landmarks.
+ * Finger "extended" check: tip is farther from wrist than the PIP joint.
+ */
+function classifyGesture(lm: { x: number; y: number; z: number }[]): Gesture {
+  const wrist = lm[0];
+  const dist = (a: typeof wrist, b: typeof wrist) =>
+    Math.hypot(a.x - b.x, a.y - b.y);
+
+  // Finger landmark indices: [tip, pip]
+  const fingers = {
+    index: [8, 6],
+    middle: [12, 10],
+    ring: [16, 14],
+    pinky: [20, 18],
+  } as const;
+
+  const extended: Record<keyof typeof fingers, boolean> = {
+    index: false,
+    middle: false,
+    ring: false,
+    pinky: false,
+  };
+  (Object.keys(fingers) as (keyof typeof fingers)[]).forEach((k) => {
+    const [tip, pip] = fingers[k];
+    extended[k] = dist(lm[tip], wrist) > dist(lm[pip], wrist) * 1.05;
+  });
+
+  // Pinch: index tip close to thumb tip (highest priority for drawing)
+  const pinchDist = dist(lm[8], lm[4]);
+  if (pinchDist < 0.06) return "pinch";
+
+  const count = Object.values(extended).filter(Boolean).length;
+
+  if (count === 0) return "fist";
+  if (count >= 4) return "open_palm";
+  if (extended.index && extended.middle && !extended.ring && !extended.pinky)
+    return "peace";
+  if (extended.index && !extended.middle) return "point";
+  return "none";
 }
 
 /**
@@ -73,18 +118,14 @@ export function useGesture(video: HTMLVideoElement | null, enabled: boolean) {
         lastVideoTime.current = video.currentTime;
         const result: HandLandmarkerResult = lm.detectForVideo(video, performance.now());
         const hand = result.landmarks?.[0];
-        if (hand && hand.length >= 9) {
+        if (hand && hand.length >= 21) {
+          const gesture = classifyGesture(hand);
           const tip = hand[8]; // index tip
-          const thumb = hand[4];
-          const dx = tip.x - thumb.x;
-          const dy = tip.y - thumb.y;
-          const dist = Math.hypot(dx, dy);
-          // Draw when pinched (thumb tip near index tip)
-          const isDrawing = dist < 0.06;
           setFinger({
             x: 1 - tip.x, // mirror to match mirrored video
             y: tip.y,
-            isDrawing,
+            isDrawing: gesture === "pinch",
+            gesture,
           });
         } else {
           setFinger(null);

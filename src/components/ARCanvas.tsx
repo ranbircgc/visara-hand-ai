@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, Eraser, Loader2, Palette, VideoOff } from "lucide-react";
+import { Camera, Eraser, Hand, Loader2, Palette, VideoOff } from "lucide-react";
 import { useGesture } from "@/hooks/useGesture";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
@@ -17,6 +17,9 @@ export function ARCanvas() {
   const [color, setColor] = useState(COLORS[0]);
   const [size, setSize] = useState(5);
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
+  const [gestureLabel, setGestureLabel] = useState<string>("none");
+  const lastGestureRef = useRef<string>("none");
+  const lastActionTime = useRef(0);
 
   const { ready, error: gestureErr, finger } = useGesture(video, camOn);
 
@@ -107,6 +110,31 @@ export function ARCanvas() {
     lastPoint.current = null;
   };
 
+  // React to gesture changes (debounced by 700ms to avoid rapid retriggers)
+  useEffect(() => {
+    if (!finger) return;
+    setGestureLabel(finger.gesture);
+    const now = performance.now();
+    if (finger.gesture === lastGestureRef.current) return;
+    lastGestureRef.current = finger.gesture;
+    if (now - lastActionTime.current < 700) return;
+
+    if (finger.gesture === "open_palm") {
+      clearCanvas();
+      lastActionTime.current = now;
+    } else if (finger.gesture === "peace") {
+      // Cycle to next color
+      setColor((c) => {
+        const i = COLORS.indexOf(c);
+        return COLORS[(i + 1) % COLORS.length];
+      });
+      lastActionTime.current = now;
+    } else if (finger.gesture === "fist") {
+      // Stop drawing — handled implicitly (not pinching), no action needed
+      lastPoint.current = null;
+    }
+  }, [finger]);
+
   return (
     <div className="flex h-full flex-col glass rounded-2xl overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
@@ -116,6 +144,11 @@ export function ARCanvas() {
           {camOn && !ready && (
             <span className="ml-2 inline-flex items-center gap-1 text-xs text-muted-foreground">
               <Loader2 className="h-3 w-3 animate-spin" /> loading model…
+            </span>
+          )}
+          {camOn && ready && (
+            <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-xs text-primary">
+              <Hand className="h-3 w-3" /> {gestureLabel}
             </span>
           )}
         </div>
@@ -160,7 +193,13 @@ export function ARCanvas() {
         {!camOn && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center text-sm text-muted-foreground">
             <Camera className="h-8 w-8" />
-            <p>Start your camera, then pinch index + thumb to draw.</p>
+            <p>Start your camera. Use hand gestures to draw and control the canvas.</p>
+            <ul className="mt-2 space-y-1 text-xs">
+              <li>👌 <b>Pinch</b> index + thumb → Draw</li>
+              <li>✌️ <b>Peace sign</b> → Cycle color</li>
+              <li>🖐️ <b>Open palm</b> → Clear canvas</li>
+              <li>✊ <b>Fist</b> → Stop drawing</li>
+            </ul>
           </div>
         )}
 
