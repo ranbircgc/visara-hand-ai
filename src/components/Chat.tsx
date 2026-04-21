@@ -1,0 +1,143 @@
+import { useEffect, useRef, useState } from "react";
+import { Send, Sparkles, Square } from "lucide-react";
+import { ChatMessage, type Role } from "./ChatMessage";
+import { streamChat, type ChatMsg } from "@/services/ollama";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+
+interface Msg {
+  id: string;
+  role: Role;
+  content: string;
+}
+
+export function Chat() {
+  const [messages, setMessages] = useState<Msg[]>([
+    {
+      id: "welcome",
+      role: "assistant",
+      content:
+        "Hi, I'm Visara. Ask me anything — I'll try local Ollama first, then fall back to the cloud.",
+    },
+  ]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [source, setSource] = useState<"local" | "cloud" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+  }, [messages]);
+
+  const stop = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setLoading(false);
+  };
+
+  const send = async () => {
+    const text = input.trim();
+    if (!text || loading) return;
+    setError(null);
+    setInput("");
+
+    const userMsg: Msg = { id: crypto.randomUUID(), role: "user", content: text };
+    const assistantId = crypto.randomUUID();
+    setMessages((p) => [...p, userMsg, { id: assistantId, role: "assistant", content: "" }]);
+    setLoading(true);
+
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+
+    const history: ChatMsg[] = [...messages, userMsg]
+      .filter((m) => m.id !== "welcome")
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    try {
+      const used = await streamChat(
+        history,
+        (chunk) => {
+          setMessages((p) =>
+            p.map((m) => (m.id === assistantId ? { ...m, content: m.content + chunk } : m)),
+          );
+        },
+        ctrl.signal,
+      );
+      setSource(used);
+    } catch (e) {
+      if ((e as Error).name === "AbortError") return;
+      setError((e as Error).message);
+      setMessages((p) =>
+        p.map((m) =>
+          m.id === assistantId
+            ? { ...m, content: "⚠️ Failed to get response." }
+            : m,
+        ),
+      );
+    } finally {
+      setLoading(false);
+      abortRef.current = null;
+    }
+  };
+
+  return (
+    <div className="flex h-full flex-col glass rounded-2xl overflow-hidden">
+      <div className="flex items-center justify-between border-b border-border/60 px-4 py-3">
+        <div className="flex items-center gap-2">
+          <Sparkles className="h-4 w-4 text-primary" />
+          <h2 className="font-semibold">Chat</h2>
+        </div>
+        {source && (
+          <span className="text-xs text-muted-foreground">
+            via <span className="text-primary">{source}</span>
+          </span>
+        )}
+      </div>
+
+      <div ref={scrollRef} className="flex-1 overflow-y-auto py-2">
+        {messages.map((m) => (
+          <ChatMessage
+            key={m.id}
+            role={m.role}
+            content={m.content}
+            pending={loading && m.role === "assistant" && m.content === ""}
+          />
+        ))}
+        {error && (
+          <div className="mx-4 my-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {error}
+          </div>
+        )}
+      </div>
+
+      <div className="border-t border-border/60 p-3">
+        <div className="flex items-end gap-2">
+          <Textarea
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                send();
+              }
+            }}
+            placeholder="Message Visara…"
+            rows={1}
+            className="min-h-[44px] max-h-40 resize-none"
+          />
+          {loading ? (
+            <Button onClick={stop} variant="secondary" size="icon" className="h-11 w-11">
+              <Square className="h-4 w-4" />
+            </Button>
+          ) : (
+            <Button onClick={send} size="icon" className="h-11 w-11">
+              <Send className="h-4 w-4" />
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
