@@ -19,10 +19,11 @@ function getSRCtor(): { new (): SR } | null {
 }
 
 /** Speech-to-text via browser Web Speech API. */
-export function useSpeechRecognition(onFinal: (text: string) => void) {
+export function useSpeechRecognition(onFinal: (text: string) => void, language = "en-IN") {
   const [listening, setListening] = useState(false);
   const [interim, setInterim] = useState("");
   const [supported, setSupported] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const recRef = useRef<SR | null>(null);
   const onFinalRef = useRef(onFinal);
   useEffect(() => {
@@ -36,7 +37,7 @@ export function useSpeechRecognition(onFinal: (text: string) => void) {
     const rec = new Ctor();
     rec.continuous = false;
     rec.interimResults = true;
-    rec.lang = "en-US";
+    rec.lang = language;
     rec.onresult = (e: any) => {
       let finalText = "";
       let interimText = "";
@@ -48,26 +49,43 @@ export function useSpeechRecognition(onFinal: (text: string) => void) {
       setInterim(interimText);
       if (finalText) onFinalRef.current(finalText.trim());
     };
-    rec.onerror = () => setListening(false);
+    rec.onerror = () => {
+      setListening(false);
+      setError("Speech recognition unavailable or denied. Type your message instead.");
+    };
     rec.onend = () => {
       setListening(false);
       setInterim("");
     };
     recRef.current = rec;
-    return () => rec.abort();
-  }, []);
+    return () => {
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      rec.abort();
+      recRef.current = null;
+    };
+  }, [language]);
 
   const start = useCallback(() => {
     try {
-      recRef.current?.start();
+      if (!recRef.current) return;
+      setError(null);
+      recRef.current.start();
       setListening(true);
     } catch {
-      /* already started */
+      setError("Speech input could not start. Check browser microphone permissions.");
     }
   }, []);
-  const stop = useCallback(() => recRef.current?.stop(), []);
+  const stop = useCallback(() => {
+    try {
+      recRef.current?.stop();
+    } catch {
+      /* recognition may already be stopped */
+    }
+  }, []);
 
-  return { listening, interim, supported, start, stop };
+  return { listening, interim, supported, start, stop, error };
 }
 
 /** Text-to-speech via browser SpeechSynthesis. */
@@ -77,6 +95,10 @@ export function useSpeechSynthesis() {
   const [supported, setSupported] = useState(false);
   useEffect(() => {
     setSupported(typeof window !== "undefined" && "speechSynthesis" in window);
+    return () => {
+      if (typeof window !== "undefined" && "speechSynthesis" in window)
+        window.speechSynthesis.cancel();
+    };
   }, []);
 
   const speak = useCallback(

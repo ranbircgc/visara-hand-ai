@@ -1,54 +1,60 @@
-import { Moon, Sun, Sparkles } from "lucide-react";
-import { Button } from "@/components/ui/button";
-
+import { Moon, Sun, Scan, ShieldCheck, Columns2, MessageSquare } from "lucide-react";
 export type ViewMode = "chat" | "ar" | "both";
-
 interface Props {
   view: ViewMode;
   setView: (v: ViewMode) => void;
   dark: boolean;
   setDark: (d: boolean) => void;
 }
-
 export function Navbar({ view, setView, dark, setDark }: Props) {
-  const tabs: { id: ViewMode; label: string }[] = [
-    { id: "chat", label: "Chat" },
-    { id: "ar", label: "AR" },
-    { id: "both", label: "Both" },
-  ];
+  const tabs = [
+    ["both", "Workspace", Columns2],
+    ["chat", "Assistant", MessageSquare],
+    ["ar", "Canvas", Scan],
+  ] as const;
   return (
-    <header className="flex items-center justify-between gap-3 px-4 py-3 md:px-6">
-      <div className="flex items-center gap-2">
-        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-lg shadow-primary/30">
-          <Sparkles className="h-5 w-5" />
+    <header className="studio-header">
+      <div className="brand">
+        <span className="brand-symbol" aria-hidden="true">
+          <svg viewBox="0 0 40 40" fill="none">
+            <path d="M3 20 20 5 37 20 20 35Z" stroke="currentColor" strokeWidth="2.1" />
+            <circle cx="20" cy="20" r="9" stroke="currentColor" strokeWidth="2" />
+            <circle cx="20" cy="20" r="3" fill="currentColor" />
+          </svg>
+        </span>
+        <div>
+          <h1>
+            VISARA <span>STUDIO</span>
+          </h1>
+          <p>Human input. Local intelligence.</p>
         </div>
-        <h1 className="text-xl font-bold tracking-tight text-gradient">VISARA</h1>
       </div>
-
-      <nav className="glass flex items-center rounded-full p-1">
-        {tabs.map((t) => (
+      <nav aria-label="Workspace views" className="view-nav">
+        {tabs.map(([id, label, Icon]) => (
           <button
-            key={t.id}
-            onClick={() => setView(t.id)}
-            className={`rounded-full px-3 py-1.5 text-xs font-medium transition md:text-sm ${
-              view === t.id
-                ? "bg-primary text-primary-foreground shadow"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
+            key={id}
+            aria-pressed={view === id}
+            onClick={() => setView(id)}
+            className={view === id ? "active" : ""}
           >
-            {t.label}
+            <Icon size={16} />
+            {label}
           </button>
         ))}
       </nav>
-
-      <Button
-        variant="ghost"
-        size="icon"
-        onClick={() => setDark(!dark)}
-        aria-label="Toggle theme"
-      >
-        {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-      </Button>
+      <div className="header-actions">
+        <span className="privacy-indicator">
+          <ShieldCheck size={16} /> Local-first
+        </span>
+        <button
+          className="icon-control"
+          aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
+          aria-pressed={dark}
+          onClick={() => setDark(!dark)}
+        >
+          {dark ? <Sun size={20} /> : <Moon size={20} />}
+        </button>
+      </div>
     </header>
   );
 }

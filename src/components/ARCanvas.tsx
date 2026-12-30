@@ -1,380 +1,621 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+  type KeyboardEvent,
+} from "react";
 import {
   Camera,
-  Circle as CircleIcon,
-  Hand,
-  Loader2,
-  Minus,
-  Palette,
-  Pencil,
-  Square as SquareIcon,
   VideoOff,
+  Pencil,
+  Square,
+  Circle,
+  Minus,
+  Eraser,
+  Undo2,
+  Redo2,
+  Download,
+  Trash2,
+  Hand,
+  ScanLine,
+  MousePointer2,
 } from "lucide-react";
-import { useGesture, HAND_CONNECTIONS, type Landmark } from "@/hooks/useGesture";
-import { Button } from "@/components/ui/button";
-import { Slider } from "@/components/ui/slider";
-
-const COLORS = ["#a855f7", "#22d3ee", "#f43f5e", "#facc15", "#10b981", "#ffffff"];
-
-type Tool = "free" | "rect" | "circle" | "line";
-const TOOLS: { id: Tool; label: string; Icon: typeof Pencil }[] = [
-  { id: "free", label: "Free", Icon: Pencil },
-  { id: "rect", label: "Rect", Icon: SquareIcon },
-  { id: "circle", label: "Circle", Icon: CircleIcon },
-  { id: "line", label: "Line", Icon: Minus },
-];
-
-export function ARCanvas() {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null); // committed strokes/shapes
-  const overlayRef = useRef<HTMLCanvasElement>(null); // skeleton + shape preview
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const lastPoint = useRef<{ x: number; y: number } | null>(null);
-  const shapeAnchor = useRef<{ x: number; y: number } | null>(null);
-
-  const [camOn, setCamOn] = useState(false);
-  const [camError, setCamError] = useState<string | null>(null);
-  const [color, setColor] = useState(COLORS[0]);
-  const [size, setSize] = useState(5);
-  const [tool, setTool] = useState<Tool>("free");
-  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
-  const [gestureLabel, setGestureLabel] = useState<string>("none");
-  const lastGestureRef = useRef<string>("none");
-  const lastActionTime = useRef(0);
-
-  const { ready, error: gestureErr, finger } = useGesture(video, camOn);
-
-  // Resize both canvases to wrapper, preserve drawing on main
-  useEffect(() => {
-    const resize = () => {
-      const wrap = wrapRef.current;
-      const c = canvasRef.current;
-      const o = overlayRef.current;
-      if (!wrap || !c || !o) return;
-      const r = wrap.getBoundingClientRect();
-      if (c.width !== r.width || c.height !== r.height) {
-        const tmp = document.createElement("canvas");
-        tmp.width = c.width;
-        tmp.height = c.height;
-        tmp.getContext("2d")?.drawImage(c, 0, 0);
-        c.width = r.width;
-        c.height = r.height;
-        c.getContext("2d")?.drawImage(tmp, 0, 0, c.width, c.height);
-      }
-      if (o.width !== r.width || o.height !== r.height) {
-        o.width = r.width;
-        o.height = r.height;
-      }
-    };
-    resize();
-    const ro = new ResizeObserver(resize);
-    if (wrapRef.current) ro.observe(wrapRef.current);
-    return () => ro.disconnect();
+import { useGesture, HAND_CONNECTIONS } from "@/hooks/useGesture";
+import {
+  clampPoint,
+  renderStroke,
+  pushOperation,
+  undo,
+  redo,
+  MAX_OPERATIONS,
+  type History,
+  type Stroke,
+  type Tool,
+} from "@/lib/drawing";
+import type { Point, Gesture } from "@/lib/gesture";
+const W = 1600,
+  H = 900,
+  COLORS = ["#f7ad57", "#53e5cd", "#f97591", "#e6f1f0", "#8bb7ff", "#d5d971"];
+const LABELS: Record<Gesture, string> = {
+  pinch: "Pinch / draw",
+  point: "Point / erase",
+  peace: "Peace / next color",
+  fist: "Fist / pause",
+  open_palm: "Open palm / hover",
+  none: "Hand detected",
+};
+const TOOLS = [
+  ["free", "Pen", Pencil],
+  ["rect", "Rectangle", Square],
+  ["circle", "Circle", Circle],
+  ["line", "Line", Minus],
+  ["erase", "Eraser", Eraser],
+] as const;
+function saveBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob),
+    a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+export function ARCanvas({ active = true }: { active?: boolean }) {
+  const videoRef = useRef<HTMLVideoElement>(null),
+    canvasRef = useRef<HTMLCanvasElement>(null),
+    overlayRef = useRef<HTMLCanvasElement>(null);
+  const streamRef = useRef<MediaStream | null>(null),
+    cameraRequest = useRef(0),
+    alive = useRef(true),
+    frame = useRef(0),
+    activeStroke = useRef<Stroke | null>(null),
+    sourceRef = useRef<"pointer" | "gesture" | "keyboard" | null>(null),
+    gestureRef = useRef<Gesture>("none"),
+    lastColor = useRef(0),
+    keyboardPoint = useRef<Point>({ x: 0.5, y: 0.5 }),
+    keyDraw = useRef(false),
+    pointerId = useRef<number | null>(null);
+  const [camOn, setCamOn] = useState(false),
+    [starting, setStarting] = useState(false),
+    [camError, setCamError] = useState<string | null>(null),
+    [video, setVideo] = useState<HTMLVideoElement | null>(null),
+    [tool, setTool] = useState<Tool>("free"),
+    [color, setColor] = useState(COLORS[0]),
+    [size, setSize] = useState(10),
+    [skeleton, setSkeleton] = useState(true),
+    [history, setHistory] = useState<History>({ past: [], future: [] }),
+    [notice, setNotice] = useState(""),
+    [keyboardFocus, setKeyboardFocus] = useState(false),
+    [drawing, setDrawing] = useState(false);
+  const historyRef = useRef(history);
+  const { ready, error, finger, backend } = useGesture(video, camOn && active);
+  const render = useCallback(() => {
+    const ctx = canvasRef.current?.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, W, H);
+    for (const op of historyRef.current.past) renderStroke(ctx, op, W, H);
+    if (activeStroke.current) renderStroke(ctx, activeStroke.current, W, H);
   }, []);
-
-  const startCamera = async () => {
+  const paint = useCallback(() => {
+    if (frame.current) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      render();
+    });
+  }, [render]);
+  const flush = useCallback(() => {
+    cancelAnimationFrame(frame.current);
+    frame.current = 0;
+    render();
+  }, [render]);
+  function updateHistory(next: History) {
+    historyRef.current = next;
+    setHistory(next);
+    flush();
+  }
+  const finish = useCallback(
+    (commit = true) => {
+      const stroke = activeStroke.current;
+      activeStroke.current = null;
+      setDrawing(false);
+      sourceRef.current = null;
+      keyDraw.current = false;
+      pointerId.current = null;
+      if (stroke && commit && stroke.points.length) {
+        const h = pushOperation(historyRef.current, stroke);
+        historyRef.current = h;
+        setHistory(h);
+      }
+      flush();
+    },
+    [flush],
+  );
+  const begin = (p: Point, source: "pointer" | "gesture" | "keyboard", selected = tool) => {
+    if (historyRef.current.past.length >= MAX_OPERATIONS) {
+      setNotice("Board history is full. Export your drawing, then clear to start a new board.");
+      return false;
+    }
+    if (activeStroke.current) finish();
+    activeStroke.current = { tool: selected, color, size, points: [p] };
+    sourceRef.current = source;
+    setDrawing(true);
+    paint();
+    return true;
+  };
+  const extend = (p: Point) => {
+    const s = activeStroke.current;
+    if (!s) return;
+    const last = s.points[s.points.length - 1];
+    if (Math.hypot(p.x - last.x, p.y - last.y) < 0.0005) return;
+    if (s.tool === "free" || s.tool === "erase") {
+      if (s.points.length < 2500) s.points.push(p);
+      else s.points[s.points.length - 1] = p;
+    } else {
+      s.points = [s.points[0], p];
+    }
+    paint();
+  };
+  const stopCamera = useCallback(() => {
+    cameraRequest.current++;
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setCamOn(false);
+    setStarting(false);
+    setVideo(null);
+    if (sourceRef.current === "gesture") finish();
+    gestureRef.current = "none";
+  }, [finish]);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      cameraRequest.current++;
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+    };
+  }, []);
+  useEffect(() => {
+    if (!active) stopCamera();
+  }, [active, stopCamera]);
+  useEffect(() => {
+    if (camOn && error) {
+      setCamError(error);
+      stopCamera();
+    }
+  }, [camOn, error, stopCamera]);
+  useEffect(() => {
+    const hide = () => {
+      if (document.hidden) stopCamera();
+    };
+    document.addEventListener("visibilitychange", hide);
+    return () => document.removeEventListener("visibilitychange", hide);
+  }, [stopCamera]);
+  const start = async () => {
+    if (starting || camOn) return;
     setCamError(null);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCamError(
+        "Camera access requires HTTPS or localhost and a supported browser. Pointer drawing is available.",
+      );
+      return;
+    }
+    const id = ++cameraRequest.current;
+    setStarting(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false,
       });
-      const v = videoRef.current!;
+      if (!alive.current || id !== cameraRequest.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      const v = videoRef.current;
+      if (!v) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      streamRef.current = stream;
       v.srcObject = stream;
       await v.play();
+      if (!alive.current || id !== cameraRequest.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      stream.getVideoTracks().forEach((t) =>
+        t.addEventListener(
+          "ended",
+          () => {
+            if (id === cameraRequest.current) {
+              stopCamera();
+              setCamError(
+                "Camera disconnected. Start again or continue drawing with pointer input.",
+              );
+            }
+          },
+          { once: true },
+        ),
+      );
       setVideo(v);
       setCamOn(true);
     } catch (e) {
-      setCamError((e as Error).message);
-    }
-  };
-
-  const stopCamera = () => {
-    const v = videoRef.current;
-    const s = v?.srcObject as MediaStream | null;
-    s?.getTracks().forEach((t) => t.stop());
-    if (v) v.srcObject = null;
-    setCamOn(false);
-    setVideo(null);
-    lastPoint.current = null;
-    shapeAnchor.current = null;
-  };
-
-  const clearCanvas = () => {
-    const c = canvasRef.current;
-    c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
-    lastPoint.current = null;
-    shapeAnchor.current = null;
-  };
-
-  const drawShape = (
-    ctx: CanvasRenderingContext2D,
-    a: { x: number; y: number },
-    b: { x: number; y: number },
-    t: Tool,
-  ) => {
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.strokeStyle = color;
-    ctx.lineWidth = size;
-    ctx.beginPath();
-    if (t === "rect") {
-      ctx.rect(a.x, a.y, b.x - a.x, b.y - a.y);
-    } else if (t === "circle") {
-      const r = Math.hypot(b.x - a.x, b.y - a.y);
-      ctx.arc(a.x, a.y, r, 0, Math.PI * 2);
-    } else if (t === "line") {
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-    }
-    ctx.stroke();
-  };
-
-  // Main draw / erase / shape handling driven by finger state
-  useEffect(() => {
-    const c = canvasRef.current;
-    if (!c || !finger) return;
-    const ctx = c.getContext("2d");
-    if (!ctx) return;
-    const x = finger.x * c.width;
-    const y = finger.y * c.height;
-
-    // Eraser: point gesture (index only) — pixel erase along path
-    if (finger.gesture === "point") {
-      const r = Math.max(size * 2.5, 14);
-      ctx.save();
-      ctx.globalCompositeOperation = "destination-out";
-      if (lastPoint.current) {
-        ctx.lineCap = "round";
-        ctx.lineWidth = r * 2;
-        ctx.beginPath();
-        ctx.moveTo(lastPoint.current.x, lastPoint.current.y);
-        ctx.lineTo(x, y);
-        ctx.stroke();
-      } else {
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.fill();
+      if (id === cameraRequest.current && alive.current) {
+        stopCamera();
+        const name = (e as Error).name;
+        setCamError(
+          name === "NotAllowedError"
+            ? "Camera permission was denied. Allow camera access in your browser or draw without it."
+            : name === "NotFoundError"
+              ? "No camera was found. Pointer drawing still works."
+              : "Camera could not start. Check device access and try again.",
+        );
       }
-      ctx.restore();
-      lastPoint.current = { x, y };
-      shapeAnchor.current = null;
+    } finally {
+      if (id === cameraRequest.current && alive.current) setStarting(false);
+    }
+  };
+  useEffect(() => {
+    paint();
+  }, [paint]);
+  // Gesture strokes share the same engine as pointer and keyboard controls.
+  useEffect(() => {
+    if (!camOn || !finger) {
+      if (sourceRef.current === "gesture") finish();
+      gestureRef.current = "none";
       return;
     }
-
-    // Pinch handles drawing or shape commit depending on tool
-    if (finger.isDrawing) {
-      if (tool === "free") {
-        ctx.lineCap = "round";
-        ctx.lineJoin = "round";
-        ctx.strokeStyle = color;
-        ctx.lineWidth = size;
-        if (lastPoint.current) {
+    if (sourceRef.current === "pointer" || sourceRef.current === "keyboard") return;
+    const g = finger.gesture,
+      p = { x: finger.x, y: finger.y };
+    const old = gestureRef.current;
+    gestureRef.current = g;
+    if (g === "pinch" || g === "point") {
+      const mode = g === "point" ? "erase" : tool;
+      if (sourceRef.current === "gesture" && activeStroke.current?.tool !== mode) finish();
+      if (sourceRef.current !== "gesture") begin(p, "gesture", mode);
+      else extend(p);
+    } else {
+      if (sourceRef.current === "gesture") finish();
+      if (g === "peace" && old !== "peace" && performance.now() - lastColor.current > 650) {
+        lastColor.current = performance.now();
+        setColor((c) => COLORS[(COLORS.indexOf(c) + 1) % COLORS.length]);
+      }
+    }
+    // Input settings are captured when a stroke begins, not retroactively applied.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [finger, camOn, tool]);
+  useEffect(() => {
+    const ctx = overlayRef.current?.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, W, H);
+    if (camOn && finger) {
+      if (skeleton) {
+        ctx.strokeStyle = "#53e5cd";
+        ctx.lineWidth = 2.3;
+        ctx.beginPath();
+        for (const [a, b] of HAND_CONNECTIONS) {
+          const pa = finger.landmarks[a],
+            pb = finger.landmarks[b];
+          if (pa && pb) {
+            ctx.moveTo(pa.x * W, pa.y * H);
+            ctx.lineTo(pb.x * W, pb.y * H);
+          }
+        }
+        ctx.stroke();
+        ctx.fillStyle = "#f7ad57";
+        for (const p of finger.landmarks) {
           ctx.beginPath();
-          ctx.moveTo(lastPoint.current.x, lastPoint.current.y);
-          ctx.lineTo(x, y);
-          ctx.stroke();
-        } else {
-          ctx.beginPath();
-          ctx.arc(x, y, size / 2, 0, Math.PI * 2);
-          ctx.fillStyle = color;
+          ctx.arc(p.x * W, p.y * H, 4, 0, Math.PI * 2);
           ctx.fill();
         }
-        lastPoint.current = { x, y };
-      } else {
-        // Shape mode: anchor on first pinch frame
-        if (!shapeAnchor.current) shapeAnchor.current = { x, y };
       }
-    } else {
-      // Pinch released — commit shape if we had an anchor
-      if (shapeAnchor.current && tool !== "free" && lastPoint.current) {
-        drawShape(ctx, shapeAnchor.current, lastPoint.current, tool);
-      }
-      shapeAnchor.current = null;
-      lastPoint.current = finger.isDrawing ? lastPoint.current : null;
-      if (!finger.isDrawing) lastPoint.current = null;
-      // Track current finger pos for shape preview
-      if (tool !== "free") lastPoint.current = { x, y };
-    }
-  }, [finger, color, size, tool]);
-
-  // Overlay: hand skeleton + shape preview
-  useEffect(() => {
-    const o = overlayRef.current;
-    if (!o) return;
-    const ctx = o.getContext("2d");
-    if (!ctx) return;
-    ctx.clearRect(0, 0, o.width, o.height);
-    if (!finger) return;
-
-    // Skeleton
-    const lm = finger.landmarks;
-    if (lm && lm.length >= 21) {
-      ctx.strokeStyle = "rgba(168, 85, 247, 0.85)";
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = finger.gesture === "point" ? "#f97591" : color;
+      ctx.lineWidth = 3;
       ctx.beginPath();
-      for (const [a, b] of HAND_CONNECTIONS) {
-        const pa = lm[a];
-        const pb = lm[b];
-        ctx.moveTo(pa.x * o.width, pa.y * o.height);
-        ctx.lineTo(pb.x * o.width, pb.y * o.height);
-      }
+      ctx.arc(finger.x * W, finger.y * H, 13, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.fillStyle = "rgba(34, 211, 238, 0.95)";
-      for (let i = 0; i < lm.length; i++) {
-        const p: Landmark = lm[i];
-        ctx.beginPath();
-        ctx.arc(p.x * o.width, p.y * o.height, i === 8 || i === 4 ? 5 : 3, 0, Math.PI * 2);
-        ctx.fill();
+    }
+    if (keyboardFocus) {
+      const p = keyboardPoint.current;
+      ctx.strokeStyle = "#f7ad57";
+      ctx.lineWidth = 4;
+      ctx.strokeRect(p.x * W - 12, p.y * H - 12, 24, 24);
+    }
+  }, [finger, camOn, skeleton, color, keyboardFocus]);
+  const keyboardRender = () => {
+    const ctx = overlayRef.current?.getContext("2d");
+    if (ctx) {
+      ctx.clearRect(0, 0, W, H);
+      const p = keyboardPoint.current;
+      ctx.strokeStyle = "#f7ad57";
+      ctx.lineWidth = 4;
+      ctx.strokeRect(p.x * W - 12, p.y * H - 12, 24, 24);
+    }
+  };
+  const pointerPosition = (e: PointerEvent<HTMLCanvasElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return clampPoint((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+  };
+  const pointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0 || pointerId.current !== null) return;
+    e.preventDefault();
+    if (begin(pointerPosition(e), "pointer")) {
+      pointerId.current = e.pointerId;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      e.currentTarget.focus({ preventScroll: true });
+    }
+  };
+  const pointerMove = (e: PointerEvent<HTMLCanvasElement>) => {
+    if (pointerId.current === e.pointerId) extend(pointerPosition(e));
+  };
+  const pointerUp = (e: PointerEvent<HTMLCanvasElement>) => {
+    if (pointerId.current === e.pointerId) {
+      extend(pointerPosition(e));
+      finish();
+      if (e.currentTarget.hasPointerCapture(e.pointerId))
+        e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+  const keyDown = (e: KeyboardEvent<HTMLCanvasElement>) => {
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " ", "Escape"].includes(e.key)) {
+      e.preventDefault();
+      setKeyboardFocus(true);
+      if (e.key === "Escape") {
+        if (sourceRef.current === "keyboard") finish(false);
+        return;
       }
+      if (e.key === " ") {
+        if (e.repeat) return;
+        if (keyDraw.current) finish();
+        else if (begin(keyboardPoint.current, "keyboard")) keyDraw.current = true;
+        keyboardRender();
+        return;
+      }
+      const p = keyboardPoint.current,
+        step = e.shiftKey ? 0.04 : 0.01;
+      keyboardPoint.current = clampPoint(
+        p.x + (e.key === "ArrowRight" ? step : e.key === "ArrowLeft" ? -step : 0),
+        p.y + (e.key === "ArrowDown" ? step : e.key === "ArrowUp" ? -step : 0),
+      );
+      if (keyDraw.current) extend(keyboardPoint.current);
+      keyboardRender();
     }
-
-    // Shape preview while pinching
-    if (finger.isDrawing && tool !== "free" && shapeAnchor.current) {
-      const x = finger.x * o.width;
-      const y = finger.y * o.height;
-      ctx.save();
-      ctx.setLineDash([6, 4]);
-      drawShape(ctx, shapeAnchor.current, { x, y }, tool);
-      ctx.restore();
-    }
-  }, [finger, tool, color, size]);
-
-  // React to gesture changes (debounced 700ms)
-  useEffect(() => {
-    if (!finger) return;
-    setGestureLabel(finger.gesture);
-    const now = performance.now();
-    if (finger.gesture === lastGestureRef.current) return;
-    lastGestureRef.current = finger.gesture;
-    if (now - lastActionTime.current < 700) return;
-
-    if (finger.gesture === "peace") {
-      setColor((c) => {
-        const i = COLORS.indexOf(c);
-        return COLORS[(i + 1) % COLORS.length];
-      });
-      lastActionTime.current = now;
-    } else if (finger.gesture === "fist") {
-      lastPoint.current = null;
-      shapeAnchor.current = null;
-    }
-  }, [finger]);
-
+  };
+  const changeTool = (t: Tool) => {
+    finish();
+    setTool(t);
+    setNotice("");
+  };
+  const exportArt = () => {
+    finish();
+    const c = document.createElement("canvas");
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    for (const op of historyRef.current.past) renderStroke(ctx, op, W, H);
+    c.toBlob((b) => {
+      if (b) {
+        saveBlob(b, "visara-doodle.png");
+        setNotice("Drawing exported as a transparent PNG. Camera frames are never included.");
+      }
+    }, "image/png");
+  };
   return (
-    <div className="flex h-full flex-col glass rounded-2xl overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
-        <div className="flex items-center gap-2">
-          <Palette className="h-4 w-4 text-primary" />
-          <h2 className="font-semibold">AR Doodle</h2>
-          {camOn && !ready && (
-            <span className="ml-2 inline-flex items-center gap-1 text-xs text-muted-foreground">
-              <Loader2 className="h-3 w-3 animate-spin" /> loading model…
-            </span>
-          )}
-          {camOn && ready && (
-            <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-xs text-primary">
-              <Hand className="h-3 w-3" /> {gestureLabel}
-            </span>
-          )}
+    <section className="studio-panel canvas-panel" aria-labelledby="canvas-heading">
+      <div className="panel-header">
+        <div className="panel-title">
+          <span className="panel-icon">
+            <ScanLine size={21} />
+          </span>
+          <div>
+            <p className="overline">02 / Vision</p>
+            <h2 id="canvas-heading">Gesture canvas</h2>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          {camOn ? (
-            <Button size="sm" variant="secondary" onClick={stopCamera}>
-              <VideoOff className="mr-1 h-4 w-4" /> Stop
-            </Button>
+        <div className="panel-actions">
+          <span className={"status-tag " + (camOn ? "live" : "")}>
+            <span className="status-dot" />
+            {starting
+              ? "Requesting camera"
+              : camOn
+                ? ready
+                  ? `Tracking · ${backend}`
+                  : "Loading local model"
+                : "Pointer ready"}
+          </span>
+          {camOn || starting ? (
+            <button className="control danger" onClick={stopCamera}>
+              <VideoOff size={16} /> {starting ? "Cancel" : "Stop camera"}
+            </button>
           ) : (
-            <Button size="sm" onClick={startCamera}>
-              <Camera className="mr-1 h-4 w-4" /> Start
-            </Button>
+            <button className="control primary" onClick={start}>
+              <Camera size={16} /> Start camera
+            </button>
           )}
         </div>
       </div>
-
-      <div ref={wrapRef} className="relative flex-1 bg-black/40">
+      <div className="canvas-stage" role="group" aria-label="Drawing area">
         <video
           ref={videoRef}
           playsInline
           muted
-          className="absolute inset-0 h-full w-full object-cover scale-x-[-1]"
+          className={"camera-feed " + (camOn ? "visible" : "")}
+          aria-hidden="true"
         />
-        <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
-        <canvas ref={overlayRef} className="pointer-events-none absolute inset-0 h-full w-full" />
-
-        {finger && (
-          <div
-            className="pointer-events-none absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2"
-            style={{
-              left: `${finger.x * 100}%`,
-              top: `${finger.y * 100}%`,
-              borderColor: finger.gesture === "point" ? "#f43f5e" : color,
-              boxShadow: finger.isDrawing ? `0 0 14px ${color}` : "none",
-              backgroundColor: finger.isDrawing ? color : "transparent",
-            }}
-          />
-        )}
-
-        {!camOn && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center text-sm text-muted-foreground">
-            <Camera className="h-8 w-8" />
-            <p>Start your camera. Use hand gestures to draw, erase and add shapes.</p>
-            <ul className="mt-2 space-y-1 text-xs">
-              <li>👌 <b>Pinch</b> → Draw / commit shape</li>
-              <li>☝️ <b>Point</b> (index only) → Pixel eraser</li>
-              <li>✌️ <b>Peace</b> → Cycle color</li>
-              <li>✊ <b>Fist</b> → Stop drawing</li>
-            </ul>
-          </div>
-        )}
-
-        {(camError || gestureErr) && (
-          <div className="absolute bottom-3 left-3 right-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-            {camError || gestureErr}
+        <div className="canvas-grid" aria-hidden="true" />
+        <canvas
+          ref={canvasRef}
+          width={W}
+          height={H}
+          tabIndex={0}
+          aria-label="Drawing canvas. Use mouse or touch, or arrow keys to move the keyboard cursor and Space to start or finish drawing."
+          aria-describedby="keyboard-help"
+          onPointerDown={pointerDown}
+          onPointerMove={pointerMove}
+          onPointerUp={pointerUp}
+          onPointerCancel={() => finish(false)}
+          onLostPointerCapture={() => {
+            if (sourceRef.current === "pointer") finish();
+          }}
+          onKeyDown={keyDown}
+          onFocus={(e) => setKeyboardFocus(e.currentTarget.matches(":focus-visible"))}
+          onBlur={() => {
+            setKeyboardFocus(false);
+            if (sourceRef.current === "keyboard") finish();
+          }}
+        />
+        <canvas
+          ref={overlayRef}
+          width={W}
+          height={H}
+          className="skeleton-overlay"
+          aria-hidden="true"
+        />
+        <span className="stage-label">
+          <span className="stage-indicator" />
+          {camOn
+            ? finger
+              ? LABELS[finger.gesture]
+              : ready
+                ? "Show your hand"
+                : "Initializing"
+            : history.past.length
+              ? "Local artwork"
+              : "Blank canvas"}
+        </span>
+        {!camOn && !history.past.length && !drawing && (
+          <div className="canvas-placeholder" aria-hidden="true">
+            <div className="optical-mark">
+              <Hand size={36} strokeWidth={1.5} />
+            </div>
+            <h3>Draw in your own space.</h3>
+            <p>Mouse, touch, keyboard or your hand.</p>
+            <span>Camera is optional</span>
           </div>
         )}
       </div>
-
-      <div className="flex flex-wrap items-center gap-4 border-t border-border/60 px-4 py-3">
-        <div className="flex items-center gap-1">
-          {TOOLS.map(({ id, label, Icon }) => (
-            <Button
-              key={id}
-              size="sm"
-              variant={tool === id ? "default" : "ghost"}
-              className="h-8 px-2"
-              onClick={() => setTool(id)}
-              title={label}
-            >
-              <Icon className="h-4 w-4" />
-            </Button>
-          ))}
-        </div>
-        <div className="flex items-center gap-1.5">
-          {COLORS.map((c) => (
-            <button
-              key={c}
-              onClick={() => setColor(c)}
-              className="h-6 w-6 rounded-full border-2 transition"
-              style={{
-                backgroundColor: c,
-                borderColor: color === c ? "var(--foreground)" : "transparent",
+      <div className="tool-deck">
+        <div className="tool-row">
+          <div className="toolbar-group" role="group" aria-label="Drawing tools">
+            {TOOLS.map(([id, label, Icon]) => (
+              <button
+                className={"icon-control " + (tool === id ? "selected" : "")}
+                key={id}
+                title={label}
+                aria-label={label}
+                aria-pressed={tool === id}
+                onClick={() => changeTool(id)}
+              >
+                <Icon size={19} />
+              </button>
+            ))}
+          </div>
+          <div className="toolbar-group" role="group" aria-label="Brush colors">
+            {COLORS.map((c) => (
+              <button
+                key={c}
+                className={"color-swatch " + (color === c ? "selected" : "")}
+                style={{ "--swatch": c } as React.CSSProperties}
+                aria-label={`Color ${c}`}
+                aria-pressed={color === c}
+                onClick={() => {
+                  finish();
+                  setColor(c);
+                }}
+              />
+            ))}
+          </div>
+          <label className="brush-control">
+            Brush{" "}
+            <input
+              type="range"
+              min="3"
+              max="48"
+              value={size}
+              onChange={(e) => {
+                finish();
+                setSize(Number(e.target.value));
               }}
-              aria-label={`color ${c}`}
             />
-          ))}
+            <output>{size}</output>
+          </label>
         </div>
-        <div className="flex flex-1 min-w-[140px] items-center gap-3">
-          <span className="text-xs text-muted-foreground">Brush</span>
-          <Slider
-            value={[size]}
-            min={1}
-            max={30}
-            step={1}
-            onValueChange={(v) => setSize(v[0])}
-          />
-          <span className="w-6 text-right text-xs tabular-nums">{size}</span>
+        <div className="tool-row action-row">
+          <button
+            className="control"
+            disabled={!history.past.length}
+            onClick={() => {
+              finish();
+              updateHistory(undo(historyRef.current));
+            }}
+          >
+            <Undo2 size={16} /> Undo
+          </button>
+          <button
+            className="control"
+            disabled={!history.future.length}
+            onClick={() => {
+              finish();
+              updateHistory(redo(historyRef.current));
+            }}
+          >
+            <Redo2 size={16} /> Redo
+          </button>
+          <button
+            className="control"
+            disabled={!history.past.length}
+            onClick={() => {
+              finish(false);
+              updateHistory(
+                historyRef.current.past.length >= MAX_OPERATIONS
+                  ? { past: [], future: [] }
+                  : pushOperation(historyRef.current, { tool: "clear" }),
+              );
+              setNotice("Canvas cleared.");
+            }}
+          >
+            <Trash2 size={16} /> Clear
+          </button>
+          <button className="control" onClick={exportArt} disabled={!history.past.length}>
+            <Download size={16} /> PNG
+          </button>
+          <label className="check-control">
+            <input
+              type="checkbox"
+              checked={skeleton}
+              onChange={(e) => setSkeleton(e.target.checked)}
+            />{" "}
+            Hand skeleton
+          </label>
         </div>
       </div>
-    </div>
+      {(camError || error) && (
+        <p role="alert" className="error-banner">
+          {camError || error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="info-banner">
+          {notice}
+        </p>
+      )}
+      <div className="gesture-guide">
+        <MousePointer2 size={16} />
+        <p id="keyboard-help">
+          <strong>Pointer:</strong> draw directly. <strong>Keyboard:</strong> arrow keys, Space to
+          draw.
+        </p>
+        <Hand size={16} />
+        <p>
+          <strong>Hand:</strong> pinch to draw, point to erase, peace to cycle color, palm or fist
+          to pause. Camera processed in this browser.
+        </p>
+      </div>
+    </section>
   );
 }

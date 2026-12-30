@@ -29,24 +29,32 @@ export const Route = createRootRoute({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Lovable App" },
-      { name: "description", content: "Visara is a web app for AI chat and AR doodle with hand gesture control." },
-      { name: "author", content: "Lovable" },
-      { property: "og:title", content: "Lovable App" },
-      { property: "og:description", content: "Visara is a web app for AI chat and AR doodle with hand gesture control." },
+      { title: "VISARA Studio" },
+      {
+        name: "description",
+        content: "Visara is a web app for AI chat and AR doodle with hand gesture control.",
+      },
+      { name: "author", content: "Ranbir Kalia" },
+      { property: "og:title", content: "VISARA Studio" },
+      {
+        property: "og:description",
+        content: "Visara is a web app for AI chat and AR doodle with hand gesture control.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
-      { name: "twitter:site", content: "@Lovable" },
-      { name: "twitter:title", content: "Lovable App" },
-      { name: "twitter:description", content: "Visara is a web app for AI chat and AR doodle with hand gesture control." },
-      { property: "og:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/eda42d6f-1607-44c8-ad34-69fd8408b233/id-preview-065c2072--3ae49a35-7bd3-4ea7-9d8b-24db69018ec4.lovable.app-1776774939661.png" },
-      { name: "twitter:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/eda42d6f-1607-44c8-ad34-69fd8408b233/id-preview-065c2072--3ae49a35-7bd3-4ea7-9d8b-24db69018ec4.lovable.app-1776774939661.png" },
+
+      { name: "twitter:title", content: "VISARA Studio" },
+      {
+        name: "twitter:description",
+        content: "Visara is a web app for AI chat and AR doodle with hand gesture control.",
+      },
     ],
     links: [
       {
         rel: "stylesheet",
         href: appCss,
       },
+      { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
     ],
   }),
   shellComponent: RootShell,
@@ -56,7 +64,7 @@ export const Route = createRootRoute({
 
 function RootShell({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" className="dark" suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>
