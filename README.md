@@ -4,14 +4,21 @@ A local-first AI conversation and hand-gesture drawing workspace by Ranbir Kalia
 
 ## Quick start
 
-Requirements: Node 24 (Node 22.12+ supported), npm, and internet access on the first dependency/model setup. No paid API, database, account or camera is required to draw.
+Requirements: [Node.js 24 LTS](https://nodejs.org/) (Node 22.12+ supported), npm, a current desktop or mobile browser, and internet access on the first dependency/model setup. No paid API, database, account or camera is required to draw.
+
+[Download ZIP](https://github.com/ranbircgc/visara-hand-ai/archive/refs/heads/main.zip), extract it, and open a terminal in the extracted `visara-hand-ai-main` folder. Alternatively, with Git installed:
+
+```sh
+git clone https://github.com/ranbircgc/visara-hand-ai.git
+cd visara-hand-ai
+```
 
 ```bash
 npm ci
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-Open `http://127.0.0.1:5173`. `predev`/`prebuild` prepare the version-matched MediaPipe WASM files and the official hand model locally in `public/vision` (ignored by Git). The model is downloaded from Google's fixed version-1 path and verified by SHA-256; no frames are sent to obtain it. Subsequent runs reuse the local model. If the first download fails, retry setup on a network which can reach the official asset.
+Open `http://127.0.0.1:5173` in your browser (use the exact address printed by Vite if that port is occupied). Press Ctrl+C in the terminal to stop the server. `predev`/`prebuild` prepare the version-matched MediaPipe WASM files and the official hand model locally in `public/vision` (ignored by Git). The model is downloaded from Google's fixed version-1 path and verified by SHA-256; no frames are sent to obtain it. Subsequent runs reuse the local model. If the first download fails, retry setup on a network which can reach the official asset.
 
 ```bash
 npm run prepare:vision
@@ -20,7 +27,7 @@ npm run typecheck
 npm run build
 ```
 
-The TanStack Start/Lovable Vite project and current deployment configuration are retained. `package-lock.json` is the reproducible npm installation source; use npm; the obsolete Lovable-generated Bun lock snapshot was removed from the current Git tree (original history remains). Build output contains server and client bundles; do not serve source files or assume static-only hosting. See the [TanStack Start deployment documentation](https://tanstack.com/start/latest/docs/framework/react/guide/hosting).
+The TanStack Start/Lovable Vite project and current deployment configuration are retained. `package-lock.json` is the reproducible npm installation source; use npm; the obsolete Lovable-generated Bun lock snapshot was removed from the current Git tree (original history remains). Build output contains server and client bundles; do not serve source files or assume static-only hosting. To preview a successful local production build, run `npm run preview -- --host 127.0.0.1 --port 4173` and open the address printed by Vite. See the [TanStack Start deployment documentation](https://tanstack.com/start/latest/docs/framework/react/guide/hosting).
 
 ## Assistant
 
@@ -44,11 +51,11 @@ For browser-origin restrictions, configure the exact origin needed in `OLLAMA_OR
 
 ## Security and migration note
 
-The old Lovable/Supabase relay automatically forwarded failed local prompts to a paid cloud backend and was configured for anonymous requests. The new web frontend never invokes that route. The retained `supabase/functions/chat` operator source fails closed by default, requires a specifically enabled `VISARA_CLOUD_ENABLED=true`, exact `VISARA_ALLOWED_ORIGINS`, explicit `VISARA_ALLOWED_USER_IDS`, a verified Supabase user JWT, fixed provider URL, bounded body/messages and output, and no provider payload logging. Keep upstream provider secrets exclusively in Edge Function secrets. A GitHub source update alone does not change a previously deployed Supabase function or Lovable app. Operators must disable old cloud functions or redeploy this protected source and audit/rotate the upstream credential if abuse is suspected. No cloud deployment or credential was accessed during this source upgrade. `.env.example` replaces public tracked client configuration in Git; local environment files remain ignored and private. Public publishable keys are not privileged credentials, but should still not be confused with user authentication.
+The old Lovable/Supabase relay automatically forwarded failed local prompts to a paid cloud backend and was configured for anonymous requests. The new web frontend never invokes that route. The retained `supabase/functions/chat` operator source fails closed by default, requires a specifically enabled `VISARA_CLOUD_ENABLED=true`, exact `VISARA_ALLOWED_ORIGINS`, explicit `VISARA_ALLOWED_USER_IDS`, a verified Supabase user JWT, fixed provider URL, bounded body/messages and output, and no provider payload logging. Keep upstream provider secrets exclusively in Edge Function secrets. A GitHub source update alone does not change a previously deployed Supabase function or Lovable app. The older Lovable demo is not a validated deployment of this version; use the local quick start above. Operators must disable old cloud functions or redeploy this protected source and audit/rotate the upstream credential if abuse is suspected. No cloud deployment or credential was accessed during this source upgrade. `.env.example` replaces public tracked client configuration in Git; local environment files remain ignored and private. Public publishable keys are not privileged credentials, but should still not be confused with user authentication.
 
 ## Validation
 
-For the browser suite, run `npx playwright install chromium`, start the app on `http://127.0.0.1:4179` (`npm run dev -- --host 127.0.0.1 --port 4179`), then run `npm run test:browser` in a second terminal. The suite tests actual canvas strokes, undo/redo, shapes, PNG and JSON exports, mocked local model streaming, camera denial and stopping a synthetic stream, real on-device hand-model initialization, dark/light/mobile layout, and accessibility. Test artifacts are local and ignored.
+For the browser suite, run `npx playwright install chromium` (on Linux, install browser system dependencies too with `npx playwright install --with-deps chromium` if needed; if the browser download is blocked, the test accepts an existing compatible Chromium executable through `VISARA_CHROMIUM_PATH`), start the app on `http://127.0.0.1:4179` (`npm run dev -- --host 127.0.0.1 --port 4179`), then run `npm run test:browser` in a second terminal. The suite tests actual canvas strokes, undo/redo, shapes, PNG and JSON exports, mocked local model streaming, camera denial and stopping a synthetic stream, real on-device hand-model initialization, dark/light/mobile layout, and accessibility. Test artifacts are local and ignored.
 
 `npm test` covers synthetic hand landmarks, normalized coordinates, pinch hysteresis, drawing history/limits, local model filtering, bounded chat history, streamed chunk/abort/error cases, and mocked fail-closed relay behavior. Browser fixture checks use an explicitly synthetic test pattern and mocked local model transport, never actual private cameras, microphone audio or credit-backed inference. A successful fixture does not guarantee identical performance across every physical camera, lighting condition, GPU, OS or local model. The web app does not claim desktop app launch, system wake word or screen-control features of the original desktop VISARA project.
 
